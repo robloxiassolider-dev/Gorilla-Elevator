@@ -1567,20 +1567,26 @@ function vrMove(dt){
   const [tx,ty]=ax(main);if(Math.abs(tx)>.7&&!P.snap){P.snap=true;vrTurn(tx>0?-Math.PI/4:Math.PI/4);}if(Math.abs(tx)<.35)P.snap=false;
   let jmp=false;if(ty<-.75&&!P.jst){P.jst=true;jmp=true;}if(ty>-.4)P.jst=false;
   // odpychanie rękami jak w Gorilla Tag
-  let touch=false;const mv=new V();
-  for(const h of hands){const p=h.c.position;_wp.copy(p);rig.localToWorld(_wp);const t=time>(P.jt||0)&&collide(_wp,.12,push);
-    if(t){touch=true;const wall=Math.abs(push.y)<push.length()*.5,ps=push.clone();if(h.was||time-h.last<.09){_hl.copy(h.prev).sub(p).applyAxisAngle(UP,rig.rotation.y);if(wall&&_hl.y>0)_hl.y*=1.35;_hl.multiplyScalar(1.35);rig.position.add(_hl);mv.add(_hl);rig.updateMatrixWorld(true);_wp.copy(p);rig.localToWorld(_wp);collide(_wp,.12,push);rig.position.add(push);}else rig.position.add(ps);h.last=time;}
+  // ruch = droga dłoni od ostatniej klatki, tylko w drugą stronę; kontakt trzyma się trochę dłużej, żeby nie migał
+  const vt=P.vt=(P.vt||0)+dt,mv=new V(),con=[];
+  for(const h of hands){const p=h.c.position;_wp.copy(p);rig.localToWorld(_wp);const t=vt>(P.jt||0)&&collide(_wp,h.was?.16:.12,push);
+    if(t){con.push(h);const wall=Math.abs(push.y)<push.length()*.5;if(h.was||vt-h.last<.09){_hl.copy(h.prev).sub(p).applyAxisAngle(UP,rig.rotation.y);if(wall&&_hl.y>0)_hl.y*=1.35;mv.add(_hl);}if(!h.was&&vt-h.last>.15)buzz(h===main,.25,25);h.last=vt;}
     h.was=t;h.prev.copy(p);}
+  const touch=con.length>0;
+  if(touch){P.hT=vt;mv.multiplyScalar(1.5/con.length);const l=mv.length(),n=Math.max(1,Math.ceil(l/.1));
+    for(let i=0;i<n;i++){rig.position.addScaledVector(mv,1/n);for(const h of con){rig.updateMatrixWorld(true);_wp.copy(h.c.position);rig.localToWorld(_wp);if(collide(_wp,.12,push))rig.position.add(push);}}rig.updateMatrixWorld(true);}
   const [sx,sy]=ax(off),yw=Math.atan2(-P.fwd.x,-P.fwd.z);_mv.set(sx,0,sy);if(_mv.length()<.18)_mv.set(0,0,0);_mv.applyAxisAngle(UP,yw);P.dir.copy(_mv);const H=P.hist||(P.hist=[]);
   if(touch&&!jmp){const c=mv.lengthSq()>1e-7?mv.clone().divideScalar(dt):new V();H.push(c);if(H.length>6)H.shift();if(c.lengthSq()>0)P.vel.lerp(c,.6);else P.vel.multiplyScalar(.5);P.hand=true;}
   else{if(P.hand){const a=new V();H.forEach(v=>a.add(v));if(H.length)a.divideScalar(H.length);if(a.lengthSq()>P.vel.lengthSq())P.vel.copy(a);P.vel.multiplyScalar(2.1*spdK());if(P.vel.y>0)P.vel.y*=1.12;P.hand=false;H.length=0;}
     P.vel.y-=13*dt;}
-  if(_mv.lengthSq()){const a=(P.gr?90:35)*dt,s=10.5*spdK();P.vel.x+=clamp(_mv.x*s-P.vel.x,-a,a);P.vel.z+=clamp(_mv.z*s-P.vel.z,-a,a);}else if(P.gr&&!touch){const k=Math.exp(-9*dt);P.vel.x*=k;P.vel.z*=k;}
-  if(jmp){if(P.gr||time-P.grT<.2||touch){P.vel.y=8.5;P.jt=time+.25;sfx('jump');}else if(P.jumps<U('jump')){P.jumps++;P.vel.y=8.5;sfx('jump');}}
+  if(_mv.lengthSq()){const a=(P.gr?90:35)*dt,s=10.5*spdK();P.vel.x+=clamp(_mv.x*s-P.vel.x,-a,a);P.vel.z+=clamp(_mv.z*s-P.vel.z,-a,a);}else if(P.gr&&!touch){const k=Math.exp(-(vt-(P.hT||-9)<.7?.9:7)*dt);P.vel.x*=k;P.vel.z*=k;}
+  if(jmp){if(P.gr||time-P.grT<.2||touch){P.vel.y=8.5;P.jt=vt+.25;sfx('jump');}else if(P.jumps<U('jump')){P.jumps++;P.vel.y=8.5;sfx('jump');}}
   if(P.dashT>0){P.dashT-=dt;P.vel.copy(P.dv).multiplyScalar(28);if(P.dashT<=0)P.vel.multiplyScalar(.45);}
   if(P.vel.length()>30)P.vel.setLength(30);
+  // tułów opiera się nisko, więc ręce sięgają podłogi; przy chodzeniu gałką gracz się podnosi
+  const low=!_mv.lengthSq()||vt-(P.hT||-9)<.5;P.bl=P.bl===undefined?.27:P.bl+((low?.27:.65)-P.bl)*Math.min(1,dt*(low?6:4));
   const st=Math.max(1,Math.ceil(P.vel.length()*dt/.15));P.gr=false;for(let i=0;i<st;i++){if(!touch||P.dashT>0||jmp)rig.position.addScaledVector(P.vel,dt/st);rig.updateMatrixWorld(true);
-    _hl.copy(camera.position);rig.localToWorld(_hl);for(const [o,r] of[[0,.2],[-.65,.3]]){_k.copy(_hl);_k.y+=o;_k.add(_t.set(0,0,0));if(collide(_k,r,push)){rig.position.add(push);_hl.add(push);const n=push.normalize(),v=P.vel.dot(n);if(v<0)P.vel.addScaledVector(n,-v);if(n.y>.55){P.gr=true;P.grT=time;P.jumps=0;}}}}
+    _hl.copy(camera.position);rig.localToWorld(_hl);for(const [o,r] of[[0,.2],[-P.bl,.28]]){_k.copy(_hl);_k.y+=o;_k.add(_t.set(0,0,0));if(collide(_k,r,push)){rig.position.add(push);_hl.add(push);const n=push.normalize(),v=P.vel.dot(n);if(v<0)P.vel.addScaledVector(n,-v);if(n.y>.55){P.gr=true;P.grT=time;P.jumps=0;}}}}
   if(rage()&&S==='play'){hands.forEach((h,i)=>{h.c.getWorldPosition(_wp);const pv=h.pw||(h.pw=_wp.clone()),sp=pv.distanceTo(_wp)/Math.max(dt,.005);if(sp>1.8&&sp<40&&time>(h.pn||0))for(const f of foes.slice()){const c=_wp.distanceTo(f.hd)<.42*f.s?f.hd:_wp.distanceTo(f.ch)<.62*f.s?f.ch:null;if(c){h.pn=time+.15;smash(f,c,_wp.clone().sub(pv).normalize(),pv);buzz(i===P.main?1:0,1,120);break;}}pv.copy(_wp);});}
   gunH.rotation.x=(P.kb=(P.kb||0)*Math.exp(-14*dt))*2.5-(P.rl>0?Math.sin(Math.PI*(1-P.rl/P.rlT))*.9:0);P.swing-=dt;if(P.swing>0)gunH.rotation.x-=Math.sin(Math.PI*(1-P.swing/.25))*.9;
   IN.fire=btn(main,0)&&!main.block;rig.updateMatrixWorld(true);
