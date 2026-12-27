@@ -722,9 +722,11 @@ function freeBody(bd){
 const _te=new THREE.Euler(),_yq=new THREE.Quaternion(),_c=new V(),_s=new V(),_e=new V(),_pl=new V(),_h=new V();
 const _bx=new V(),_by=new V(),_bz=new V(),_bm=new THREE.Matrix4();
 // kość od A do B; skręt wzdłuż kości trzyma się przodu ciała (ref), więc rany nie „obracają się”
+// własne ręce gracza na ekranie: skręt liczony od kierunku patrzenia, bez miejsca, w którym ręka by się przewracała
+const _fw=new V(),_tq=new THREE.Quaternion();let camQ=null;
 function segLimb(s,A,B,ref){
   s.a.copy(A);s.b.copy(B);_by.copy(B).sub(A);const L=_by.length()||1e-3;_by.divideScalar(L);
-  _bz.set(0,0,1).applyQuaternion(ref||_yq);_bz.addScaledVector(_by,-_bz.dot(_by));
+  if(camQ){_fw.set(0,0,-1).applyQuaternion(camQ);_bz.set(0,1,0).applyQuaternion(camQ).applyQuaternion(_tq.setFromUnitVectors(_fw,_by));}else{_bz.set(0,0,1).applyQuaternion(ref||_yq);}_bz.addScaledVector(_by,-_bz.dot(_by));
   if(_bz.lengthSq()<1e-6){_bz.set(1,0,0).applyQuaternion(ref||_yq);_bz.addScaledVector(_by,-_bz.dot(_by));}
   _bz.normalize();_bx.crossVectors(_by,_bz);_bm.makeBasis(_bx,_by,_bz);
   s.g.position.copy(A);s.g.quaternion.setFromRotationMatrix(_bm);s.g.scale.set(s.k,L,s.k);
@@ -733,8 +735,8 @@ function segAt(s,p,q){s.a.copy(p);s.b.copy(p);s.g.position.copy(p);s.g.quaternio
 let EK=1;
 function elbow(S,Hd,q,sg,out){
   const dx=tmpR2.copy(Hd).sub(S),L=dx.length(),Lh=.3*EK;out.copy(S).add(Hd).multiplyScalar(.5);
-  if(L>=2*Lh*.98||L<1e-4)return out;
-  const h=Math.sqrt(Lh*Lh-L*L/4);dx.divideScalar(L);_pl.set(sg,-.7,.35).applyQuaternion(q);_pl.addScaledVector(dx,-_pl.dot(dx)).normalize();
+  if(L<1e-4||!camQ&&L>=2*Lh*.98)return out;
+  const u=1-L*L/(4*Lh*Lh),h=camQ?Lh*Math.sqrt((u+Math.sqrt(u*u+.06))/2):Math.sqrt(Lh*Lh-L*L/4);dx.divideScalar(L);_pl.set(sg,-.7,.35).applyQuaternion(q);_pl.addScaledVector(dx,-_pl.dot(dx)).normalize();
   return out.addScaledVector(_pl,h);
 }
 function poseArm(bd,side,S,E,Hd,ref){
@@ -745,8 +747,8 @@ function poseLiving(e){
   const bd=e.bd,k=EK=bd.k;_te.set(e.lean||0,e.yw||0,0,'YXZ');_yq.setFromEuler(_te);
   _c.set(0,-.385*k,0).applyQuaternion(_yq).add(e.head);segAt(bd.segs[0],e.head,_yq);segAt(bd.segs[1],_c,_yq);
   for(let side=0;side<2;side++){
-    const sg=side?1:-1,Hd=side?e.rh:e.lh;_s.set(sg*.2*k,.17*k,0).applyQuaternion(_yq).add(_c);
-    elbow(_s,Hd,_yq,sg,_e);bd.E[side].copy(_e);bd.S=bd.S||[new V(),new V()];bd.S[side].copy(_s);poseArm(bd,side,_s,_e,Hd,_yq);
+    const sg=side?1:-1,Hd=side?e.rh:e.lh;if(e.cam){camQ=e.cam;_s.set(sg*.2*k,-.08-.215*k,.16).applyQuaternion(camQ).add(e.eye);}else _s.set(sg*.2*k,.17*k,0).applyQuaternion(_yq).add(_c);
+    elbow(_s,Hd,e.cam||_yq,sg,_e);bd.E[side].copy(_e);bd.S=bd.S||[new V(),new V()];bd.S[side].copy(_s);poseArm(bd,side,_s,_e,Hd,_yq);camQ=null;
   }
 }
 // ===== realistyczna krew: krople, rozbryzgi, ściekanie, kałuże, mgiełka, tętnice =====
@@ -1437,7 +1439,7 @@ function updItems(dt){near=null;let nd=2.8;const clear=nodes[ri]&&nodes[ri].done
 // ---------- walka gracza ----------
 const gunH=new THREE.Group(),view=new THREE.Group();camera.add(view);view.add(gunH);let gunM=null;
 // własne ciało: ręce i tułów goryla, bez nóg i bez głowy przed kamerą
-const EYE=1.32,_sl=new V(),_sr2=new V(),_sh2=new V();
+const _cq=new THREE.Quaternion(),EYE=1.32,_sl=new V(),_sr2=new V(),_sh2=new V();
 function newSelf(){if(P.bd)GO.freeBody(P.bd);P.bd=GO.makeBody(P.col||0x6a4bd0,mode==='vr'?1:1.12);P.bd.self=true;P.bd.noHead=true;P.ph=0;}
 function poseSelf(dt){
   const b=P.bd;if(!b||S==='dead')return;const yw=Math.atan2(-P.fwd.x,-P.fwd.z),fx=-Math.sin(yw),fz=-Math.cos(yw);_sh2.set(P.head.x-fx*.16,P.head.y-.08,P.head.z-fz*.16);
@@ -1447,7 +1449,7 @@ function poseSelf(dt){
     _sl.set(-.05,-.03,D.melee?.05:-D.L*.55).applyMatrix4(gunH.matrixWorld); // spoczynek: podpiera broń
     if(mv>.15||!P.gr){const h=P.gr?-.62+Math.max(0,s)*.42:-.3,z=P.gr?.42-c*.34:.5,x=-.36;_w.set(P.head.x+fx*z+Math.cos(yw)*x,P.head.y+h,P.head.z+fz*z-Math.sin(yw)*x);_sl.lerp(_w,clamp(mv*1.5+(P.gr?0:.8),0,1));}}
   if(rage()&&mode==='flat'){const k=P.swing>0?Math.sin(Math.PI*(1-P.swing/.2)):0;[_sl,_sr2].forEach((h,i)=>{const m=i===pf?k:0;h.set((i?.27:-.27)*(1-m*.75),-.24+m*.16,-.5-m*.85).applyMatrix4(camera.matrixWorld);});}
-  GO.poseLiving({bd:b,head:_sh2,yw,lean:0,lh:_sl,rh:_sr2});P.lhW=_sl;P.rhW=_sr2;}
+  const fl=mode==='flat';if(fl)camera.getWorldQuaternion(_cq);GO.poseLiving({bd:b,head:_sh2,yw,lean:0,lh:_sl,rh:_sr2,cam:fl?_cq:null,eye:P.head});P.lhW=_sl;P.rhW=_sr2;}
 function hurtSelf(d,from){if(!P.bd)return;const o=from.clone(),t=P.head.clone().add(new V(rnd(-.2,.2),-rnd(.3,.65),rnd(-.1,.1)));P.hitDir=t.sub(o).normalize();GO.goreFor(false);GO.bodyRay(P.bd,o,P.hitDir.clone(),clamp(d*.5,3,18),1);if(d>10)GO.screenBlood(P.head.clone().addScaledVector(P.hitDir,-.4),.5);}
 function dieSelf(){if(!P.bd)return;const yw=Math.atan2(-P.fwd.x,-P.fwd.z);P.bd.noHead=false;const v0=P.vel.clone().multiplyScalar(.6);GO.ragdoll({bd:P.bd,head:_sh2.clone(),yw,lh:_sl.clone(),rh:_sr2.clone(),hitDir:P.hitDir,v0});P.rag=GO.rags[GO.rags.length-1];P.bd=null;P.dc=0;}
 function deadCam(dt){ // po śmierci kamera odjeżdża i pokazuje ragdoll gracza
